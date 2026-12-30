@@ -62,11 +62,12 @@ Plug 'ibab/vim-snakemake'
 Plug 'leafgarland/typescript-vim'
 Plug 'JuliaEditorSupport/julia-vim'
 
-" Typescript
-Plug 'Quramy/tsuquyomi'
+" Language server settings (needs Neovim 0.11.3+)
+if has('nvim-0.11.3')
+  Plug 'neovim/nvim-lspconfig'
+endif
 
 " Rust
-Plug 'racer-rust/vim-racer'
 Plug 'rust-lang/rust.vim'
 "Plug 'w0rp/ale'
 
@@ -74,7 +75,7 @@ Plug 'rust-lang/rust.vim'
 Plug 'christoomey/vim-tmux-navigator'
 
 " javascript etc formatting
-Plug 'prettier/vim-prettier', { 'do': 'yarn install' }
+Plug 'prettier/vim-prettier', { 'do': 'npm install --omit=dev --no-package-lock' }
 
 " Python stuff
 " Looks like python-mode needs a vim with python compiled in
@@ -391,6 +392,15 @@ let g:NERDTreeDirArrowCollapsible="v"
 nnoremap <C-Left> :tabprevious<CR>
 nnoremap <C-Right> :tabnext<CR>
 
+" Tell vim-prettier which prettier to run: the project's own if it has one,
+" otherwise the plugin's copy. Its own lookup errors when a project has none.
+function! s:SetPrettierPath() abort
+  let l:local = findfile('node_modules/.bin/prettier', expand('%:p:h') . ';')
+  let g:prettier#exec_cmd_path = l:local !=# '' ? fnamemodify(l:local, ':p')
+        \ : expand('~/.vim/plugged/vim-prettier/node_modules/.bin/prettier')
+endfunction
+autocmd vimrc BufEnter *.js,*.jsx,*.mjs,*.cjs,*.ts,*.tsx,*.css,*.scss,*.less,*.json,*.md,*.yaml,*.yml,*.html,*.vue,*.svelte,*.graphql,*.php,*.xml call s:SetPrettierPath()
+
 " Emmet stuff: https://github.com/mattn/emmet-vim
 let g:user_emmet_install_global = 0
 autocmd vimrc FileType html,css EmmetInstall
@@ -401,30 +411,65 @@ set expandtab
 set tabstop=4
 set shiftwidth=4
 
-" This is based on:
-" https://medium.com/@rajasekar3eg/rust-for-python-developers-environment-setup-6752315a61bd
-" 
-" rustup commands:
-" 
-"   rustup component add rustfmt
-"   rustup component add rls rust-analysis rust-src
-"   cargo +nightly install racer
+" Language servers. Each one is used only if it's installed:
+"
+"   Rust:        rustup component add rust-analyzer
+"   Python:      uv tool install ty; uv tool install ruff
+"   TypeScript:  npm install -g typescript   (version 7 or later)
+"
+" :checkhealth vim.lsp shows what's running.
+if has('nvim-0.11.3')
+lua << EOF
+-- Server name (from nvim-lspconfig) and the program it needs
+local servers = {
+  rust_analyzer = 'rust-analyzer',
+  ty = 'ty',
+  ruff = 'ruff',
+  tsc = 'tsc',
+}
+if #vim.api.nvim_get_runtime_file('lsp/rust_analyzer.lua', false) > 0 then
+  for server, program in pairs(servers) do
+    if vim.fn.executable(program) == 1 then
+      vim.lsp.enable(server)
+    end
+  end
+end
 
-let g:racer_cmd = "~/.cargo/bin/racer" 
-let g:racer_experimental_completer = 1
-"let g:ale_python_auto_pipenv=1
-"let b:ale_linters = {
- "\ 'rust': ['rustup', 'run', 'nightly', 'rls'],
- "\ }"
+-- Show errors and warnings at the end of the line
+vim.diagnostic.config({ virtual_text = true, severity_sort = true })
 
-" Racer commands
-
-" Note also that racer maps C-x C-o to the smart autocomplete
-
-au vimrc FileType rust nmap <buffer> gd <Plug>(rust-def)
-au vimrc FileType rust nmap <buffer> gs <Plug>(rust-def-split)
-au vimrc FileType rust nmap <buffer> gx <Plug>(rust-def-vertical)
-au vimrc FileType rust nmap <buffer> <leader>gd <Plug>(rust-doc)
+vim.api.nvim_create_autocmd('LspAttach', {
+  group = 'vimrc',
+  callback = function(ev)
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if not client or not vim.tbl_contains(vim.tbl_keys(servers), client.name) then
+      return
+    end
+    -- ty gives better Python documentation than ruff
+    if client.name == 'ruff' then
+      client.server_capabilities.hoverProvider = false
+    end
+    local function map(key, fn, desc)
+      vim.keymap.set('n', key, fn, { buffer = ev.buf, desc = desc })
+    end
+    map('gd', vim.lsp.buf.definition, 'Go to definition')
+    map('<leader>ld', vim.lsp.buf.definition, 'Go to definition (gd)')
+    map('<leader>lh', vim.lsp.buf.hover, 'Documentation (K)')
+    map('<leader>lr', vim.lsp.buf.references, 'Find uses (grr)')
+    map('<leader>ln', vim.lsp.buf.rename, 'Rename (grn)')
+    map('<leader>la', vim.lsp.buf.code_action, 'Fixes and actions (gra)')
+    map('<leader>ls', vim.lsp.buf.document_symbol, 'Outline of file (gO)')
+    map('<leader>lf', function() vim.lsp.buf.format() end, 'Format file')
+    map('<leader>le', vim.diagnostic.open_float, 'Explain error on this line')
+    map('<leader>ll', vim.diagnostic.setloclist, 'List errors in file')
+    local ok, wk = pcall(require, 'which-key')
+    if ok then
+      wk.add({ { '<leader>l', group = 'language', buffer = ev.buf } })
+    end
+  end,
+})
+EOF
+endif
 
 " tmux navigator
 "
