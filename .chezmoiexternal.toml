@@ -25,3 +25,11 @@
     url = "https://github.com/matthewturk/scratchpad"
     refreshPeriod = "2h"
     template = true
+{{- if and (eq .chezmoi.os "linux") (eq .chezmoi.arch "amd64") }}
+[".local/opt/nvim"]
+    type = "archive"
+    url = "https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.tar.gz"
+    stripComponents = 1
+    exact = true
+    checksum.sha256 = "c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0"
+{{- end }}
