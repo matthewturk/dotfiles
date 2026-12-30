@@ -29,10 +29,8 @@ Plug 'godlygeek/tabular'
 Plug 'tpope/vim-vinegar'
 Plug 'tpope/vim-fugitive'
 Plug 'scrooloose/nerdtree'
-Plug 'vimwiki/vimwiki'
 Plug 'plasticboy/vim-markdown'
 Plug 'airblade/vim-gitgutter'
-Plug 'mattn/calendar-vim'
 
 "Plug 'fholgado/minibufexpl.vim'
 
@@ -62,7 +60,6 @@ Plug 'evanleck/vim-svelte', {'branch': 'main'}
 " Syntax
 Plug 'ibab/vim-snakemake'
 Plug 'leafgarland/typescript-vim'
-Plug 'ycm-core/YouCompleteMe', { 'do': './install.py' }
 Plug 'JuliaEditorSupport/julia-vim'
 
 " Typescript
@@ -91,14 +88,25 @@ Plug 'psf/black'
 " Termux
 Plug 'benmills/vimux'
 
-" TaskWarrior
-"Plug 'tools-life/taskwiki'
-
 " Nerd Font Stuff
 Plug 'ryanoasis/vim-devicons'
 
 " For some voice stuff
 Plug 'nvim-lua/plenary.nvim' " Useful for asynchronous jobs
+
+" Popup listing available keys after a prefix (Neovim only)
+if has('nvim')
+  Plug 'folke/which-key.nvim'
+endif
+
+" Obsidian vaults (needs Neovim 0.11+ and ripgrep)
+if has('nvim-0.11')
+  Plug 'ibhagwan/fzf-lua'
+  Plug 'obsidian-nvim/obsidian.nvim', { 'tag': '*' }
+endif
+
+" :SudaWrite, for files needing sudo
+Plug 'lambdalisue/suda.vim'
 
 "  You will load your plugin here
 "  Make sure you use single quotes
@@ -106,6 +114,136 @@ Plug 'nvim-lua/plenary.nvim' " Useful for asynchronous jobs
 call plug#end()
 
 let mapleader = ','
+
+" All autocommands below join this group, so reloading doesn't duplicate them
+augroup vimrc
+  autocmd!
+augroup END
+
+if has('nvim')
+lua << EOF
+local ok, wk = pcall(require, 'which-key')
+if ok then
+  wk.setup({})
+  wk.add({
+    { '<leader>?', desc = 'Search all mappings' },
+    { '<leader>e', desc = 'Toggle file tree' },
+    { '<leader>H', desc = 'Clear search highlight' },
+    { '<leader>v', desc = 'Reload vimrc' },
+    { '<leader>b', group = 'buffers' },
+    { '<leader>bb', desc = 'List buffers' },
+    { '<leader>bn', desc = 'Next buffer' },
+    { '<leader>bd', desc = 'Delete buffer' },
+    { '<leader>bu', desc = 'Unload buffer' },
+    { '<leader>bl', desc = 'Lock buffer' },
+    { '<leader>c', group = 'code' },
+    { '<leader>cc', desc = 'Toggle comment' },
+    { '<leader>cf', desc = 'Format with Black' },
+    { '<leader>ce', group = 'align', mode = 'x' },
+    { '<leader>f', group = 'find' },
+    { '<leader>ff', desc = 'Files' },
+    { '<leader>fr', desc = 'Recent files' },
+    { '<leader>fg', desc = 'Search text' },
+    { '<leader>h', group = 'git hunks' },
+    { '<leader>hs', desc = 'Stage hunk' },
+    { '<leader>hu', desc = 'Undo hunk' },
+    { '<leader>i', group = 'insert' },
+    { '<leader>id', desc = 'Date' },
+    { '<leader>it', desc = 'Date and time' },
+    { '<leader>o', group = 'clipboard' },
+    { '<leader>oc', desc = 'Copy to xclip' },
+    { '<leader>op', desc = 'Paste from xclip' },
+    { '<leader>r', group = 'line numbers' },
+    { '<leader>rn', desc = 'Toggle relative numbers' },
+    { '<leader>rN', desc = 'Toggle numbers' },
+  })
+end
+EOF
+endif
+
+" Obsidian. Leader N is the prefix for notes
+if has('nvim-0.11')
+lua << EOF
+-- Every vault on any machine, main one first. Missing folders are skipped.
+-- 'overrides' holds settings for one vault; its folders are created if missing.
+local vaults = {
+  {
+    name = 'journal',
+    path = '~/Documents/Journal',
+    overrides = {
+      templates = { folder = 'templates' },
+      daily_notes = { folder = 'daily-notes', template = 'daily-note' },
+    },
+  },
+  -- { name = 'work', path = '~/Documents/Work' },
+}
+vaults = vim.tbl_filter(function(v)
+  return vim.fn.isdirectory(vim.fn.expand(v.path)) == 1
+end, vaults)
+
+local ok, obsidian = pcall(require, 'obsidian')
+if ok and #vaults > 0 then
+  obsidian.setup({
+    legacy_commands = false,
+    workspaces = vaults,
+    picker = { name = 'fzf-lua' },
+    -- Don't add or rewrite frontmatter when saving notes
+    frontmatter = { enabled = false },
+    -- Name files after their title, as Obsidian does
+    note_id_func = function(title)
+      return title or os.date('%Y-%m-%d %H%M%S')
+    end,
+    ui = { enable = false },
+  })
+
+  local function map(key, cmd, desc)
+    vim.keymap.set('n', '<leader>n' .. key, '<cmd>Obsidian ' .. cmd .. '<cr>', { desc = desc })
+  end
+
+  -- Today's note. If it doesn't exist yet, the Obsidian app creates it (through
+  -- its command line tool) so that Templater runs; the plugin can't do that.
+  vim.keymap.set('n', '<leader>nt', function()
+    local dir = tostring(Obsidian.dir)
+    local folder = Obsidian.opts.daily_notes.folder
+    local path = dir .. '/' .. (folder and folder .. '/' or '') .. os.date('%Y-%m-%d') .. '.md'
+    if vim.fn.filereadable(path) == 0 then
+      if vim.fn.executable('obsidian') == 0 then
+        vim.notify("Obsidian's command line tool isn't available", vim.log.levels.ERROR)
+        return
+      end
+      vim.system({ 'obsidian', 'vault=' .. vim.fs.basename(dir), 'daily' }, { detach = true })
+      local ready = vim.wait(15000, function()
+        if vim.fn.getfsize(path) <= 0 then return false end
+        return not table.concat(vim.fn.readfile(path), '\n'):find('<%', 1, true)
+      end, 200)
+      if vim.fn.filereadable(path) == 0 then
+        vim.notify("Obsidian didn't create today's note", vim.log.levels.ERROR)
+        return
+      elseif not ready then
+        vim.notify("Templater hasn't finished with today's note", vim.log.levels.WARN)
+      end
+    end
+    vim.cmd.edit(vim.fn.fnameescape(path))
+  end, { desc = "Today's note" })
+
+  map('d', 'dailies', 'List daily notes')
+  map('n', 'new', 'New note')
+  map('f', 'quick_switch', 'Find note by name')
+  map('s', 'search', 'Search note text')
+  map('b', 'backlinks', 'Backlinks to this note')
+  map('o', 'open', 'Open in Obsidian app')
+  map('w', 'workspace', 'Switch vault')
+
+  local has_wk, wk = pcall(require, 'which-key')
+  if has_wk then
+    wk.add({ { '<leader>n', group = 'notes' } })
+  end
+end
+EOF
+endif
+
+" Search every mapping
+nnoremap <silent> <Leader>? :Maps<CR>
 
 " absolute width of netrw window
 let g:netrw_winsize = -28
@@ -125,29 +263,32 @@ let g:netrw_altv = 1
 " svelte options
 let g:svelte_indent_script = 0
 let g:svelte_indent_style = 0
-autocmd FileType svelte :EmmetInstall
-autocmd FileType markdown :EmmetInstall
+autocmd vimrc FileType svelte :EmmetInstall
+autocmd vimrc FileType markdown :EmmetInstall
 
 " Leader C is the prefix for code related mappîngs 
 noremap <silent> <Leader>cc :TComment<CR>
 
 " Leader F is for file related mappîngs (open, browse...) 
-nnoremap <silent> <Leader>f :CtrlP<CR>
-nnoremap <silent> <Leader>fm :CtrlPMRU<CR>
+nnoremap <silent> <Leader>ff :Files<CR>
+nnoremap <silent> <Leader>fr :History<CR>
+if executable('rg')
+  nnoremap <silent> <Leader>fg :Rg<CR>
+endif
 
 """"""""""""""""""""""""""""""""""""""""""""""""""""""""
 " Ctrl B for buffer related mappings
 """""""""""""""""""""""""""""""""""""""""""""""""""""""""
-" cycle between buffer
-nnoremap <silent> <Leader>b :CtrlPBuffer<CR> 
-"create (N)ew buffer
-nnoremap <silent> <Leader>bb :bn<CR>
-"(D)elete the current buffer
-nnoremap <silent> <Leader>bd :bdelete<CR> 
-"(U)nload the current buffer
-nnoremap <silent> <Leader>bu :bunload<CR> 
-" (L)ock the current buffer"
-nnoremap <silent> <Leader>bl :setnomodifiable<CR> 
+" List open buffers
+nnoremap <silent> <Leader>bb :Buffers<CR>
+" (N)ext buffer
+nnoremap <silent> <Leader>bn :bnext<CR>
+" (D)elete the current buffer
+nnoremap <silent> <Leader>bd :bdelete<CR>
+" (U)nload the current buffer
+nnoremap <silent> <Leader>bu :bunload<CR>
+" (L)ock the current buffer
+nnoremap <silent> <Leader>bl :setlocal nomodifiable<CR>
 
 set background=dark
 "colorscheme xoria256
@@ -219,16 +360,11 @@ set relativenumber
 map <leader>rn :set invrelativenumber<CR>
 map <leader>rN :set invnumber<CR>
 
-map <silent>,h <C-w>h
-map <silent>,j <C-w>j
-map <silent>,k <C-w>k
-map <silent>,l <C-w>l
-
 " Hate the beeping!
 set visualbell
 
-map <leader>ct "=strftime("%c")<CR>P
-map <leader>cd "=strftime("%Y-%m-%d")<CR>P
+nnoremap <leader>it "=strftime("%c")<CR>P
+nnoremap <leader>id "=strftime("%Y-%m-%d")<CR>P
 "
 " Default gitgutter arguments
 nmap ]c <Plug>GitGutterNextHunk
@@ -243,54 +379,22 @@ highlight GitGutterAdd    ctermfg=2
 highlight GitGutterChange ctermfg=3
 highlight GitGutterDelete ctermfg=1 
 
-" NERDTree - map ctrl-O
+" NERDTree
 
-map <C-o> :NERDTreeToggle<CR>
+nnoremap <silent> <Leader>e :NERDTreeToggle<CR>
 let g:NERDTreeDirArrowExpandable="+"
 let g:NERDTreeDirArrowCollapsible="v"
 
-" Fuzzy-finding
-
-map ; :Files<CR>
-
 " Tabs: https://vim.fandom.com/wiki/Using_tab_pages
 
-" This seems to work to have ctrl-arrows move left and right, but there is
-" disagreeing info that suggests one should use other ways of specifying them.
-
-nnoremap <ESC>[C :tabprevious<CR>
-nnoremap <ESC>[D :tabnext<CR>
-
-" Some vimwiki tips from https://blog.mague.com/?p=602
-
-" vimwiki stuff "
-" Run multiple wikis " -- disabled here
-"let g:vimwiki_list = [
-"                        \{'path': '~/Documents/VimWiki/personal.wiki'},
-"                        \{'path': '~/Documents/VimWiki/tech.wiki'}
-"                \]
-let g:vimwiki_global_ext=0
-au BufRead,BufNewFile *.wiki set filetype=vimwiki
-autocmd FileType vimwiki map <Leader>d :VimwikiMakeDiaryNote<CR>
-function! ToggleCalendar()
-  execute ":Calendar"
-  if exists("g:calendar_open")
-    if g:calendar_open == 1
-      execute "q"
-      unlet g:calendar_open
-    else
-      g:calendar_open = 1
-    end
-  else
-    let g:calendar_open = 1
-  end
-endfunction
-autocmd FileType vimwiki map <Leader>c :call ToggleCalendar()<CR>
+" Ctrl-arrows move between tabs
+nnoremap <C-Left> :tabprevious<CR>
+nnoremap <C-Right> :tabnext<CR>
 
 " Emmet stuff: https://github.com/mattn/emmet-vim
 let g:user_emmet_install_global = 0
-autocmd FileType html,css EmmetInstall
-autocmd FileType markdown EmmetInstall
+autocmd vimrc FileType html,css EmmetInstall
+autocmd vimrc FileType markdown EmmetInstall
 
 " Some nice globals.  Always tab 4 spaces.
 set expandtab
@@ -317,10 +421,10 @@ let g:racer_experimental_completer = 1
 
 " Note also that racer maps C-x C-o to the smart autocomplete
 
-au FileType rust nmap gd <Plug>(rust-def)
-au FileType rust nmap gs <Plug>(rust-def-split)
-au FileType rust nmap gx <Plug>(rust-def-vertical)
-au FileType rust nmap <leader>gd <Plug>(rust-doc)
+au vimrc FileType rust nmap <buffer> gd <Plug>(rust-def)
+au vimrc FileType rust nmap <buffer> gs <Plug>(rust-def-split)
+au vimrc FileType rust nmap <buffer> gx <Plug>(rust-def-vertical)
+au vimrc FileType rust nmap <buffer> <leader>gd <Plug>(rust-doc)
 
 " tmux navigator
 "
@@ -354,25 +458,17 @@ endfunction
 
 inoremap <special> <expr> <Esc>[200~ XTermPasteBegin()
 
-" Some options for YCM
-" http://ycm-core.github.io/YouCompleteMe/#options
-let g:ycm_filetype_whitelist = {'typescript': 1}
-"set completeopt-=preview
-"let g:ycm_add_preview_to_completeopt = 0
-let g:ycm_autoclose_preview_window_after_completion = 1
-let g:ycm_autoclose_preview_window_after_insertion = 1
-
 " Set markdown stuff
 
-autocmd BufNewFile,BufRead *.md set filetype=markdown
-autocmd FileType markdown setlocal spell spelllang=en_us
+autocmd vimrc BufNewFile,BufRead *.md set filetype=markdown
+autocmd vimrc FileType markdown setlocal spell spelllang=en_us
 let g:vim_markdown_folding_disabled=1
 let g:vim_markdown_fenced_languages=['python=python', 'bash=sh', 'javascript=javascript']
 
-au BufRead,BufNewFile *.pxi set filetype=pyrex
+au vimrc BufRead,BufNewFile *.pxi set filetype=pyrex
 
-noremap <silent> <Leader>bb :Black<CR>
-au BufRead,BufNewFile *.ksy set filetype=yaml
+nnoremap <silent> <Leader>cf :Black<CR>
+au vimrc BufRead,BufNewFile *.ksy set filetype=yaml
 
 " MiniBufExplorer
 "let g:miniBufExplMapWindowNavVim = 1
@@ -416,17 +512,17 @@ function! CompleteBibKeys(findstart, base)
     endif
 endfunction
 
-au Filetype tex set omnifunc=CompleteBibKeys
+au vimrc Filetype tex set omnifunc=CompleteBibKeys
 
-autocmd BufWritePost ~/.local/share/chezmoi/* ! chezmoi apply --source-path %
+autocmd vimrc BufWritePost ~/.local/share/chezmoi/* ! chezmoi apply --source-path %
 
 " I type :W way too often, and want to have it "write" rather than call the
 " fzf Windows command.
 command W write
 
 " enzo names its files .C
-au BufRead,BufNewFile *.C set filetype=cpp
+au vimrc BufRead,BufNewFile *.C set filetype=cpp
 
 " https://vi.stackexchange.com/questions/475/how-to-save-a-file-for-which-i-have-no-write-permissions
 " 'Super duper write this, for real!!'
-cnoremap w!! w !sudo tee %
+cnoremap w!! SudaWrite
